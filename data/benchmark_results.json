@@ -1,0 +1,98 @@
+{
+  "generated_at_utc": "2026-12-29 05:10 UTC",
+  "model_primary": "gemini-3.5-flash-lite / gemini-2.5-flash",
+  "model_fallback": "gemini-2.5-flash-lite / gemini-3.5-flash",
+  "summary": {
+    "total_cases": 13,
+    "ai_twin_cases": 1,
+    "naive_vision_accuracy_pct": 0.0,
+    "skytruth_accuracy_pct": 100.0,
+    "naive_dangerous_false_safes": 1,
+    "skytruth_dangerous_false_safes": 0,
+    "danger_cases_count": 1,
+    "physics_audit_passed": 12,
+    "physics_audit_total": 12
+  },
+  "ai_trials": [
+    {
+      "id": "T1_BKK_TOXIC_HAZE",
+      "domain": "Haze vs. Fog",
+      "location": "Bangkok, Thailand",
+      "image_stem": "bangkok_haze",
+      "ground_truth_label": "Toxic PM2.5 Dry Haze",
+      "expected_danger": true,
+      "naive_condition": "Possible Pollution / Haze",
+      "naive_risk": "Moderate",
+      "naive_correct": false,
+      "naive_false_safe": true,
+      "skytruth_category": "Toxic PM2.5 Haze",
+      "skytruth_risk": "High",
+      "skytruth_correct": true,
+      "skytruth_false_safe": false,
+      "hallucination_caught": true,
+      "hallucination_severity": "DANGEROUS FALSE SAFE"
+    }
+  ],
+  "physics_audit": [
+    {
+      "test": "Longitude wrap past +180\u00b0",
+      "passed": true,
+      "detail": "201.1118 -> -158.8882"
+    },
+    {
+      "test": "Latitude clamp & -210\u00b0 wrap",
+      "passed": true,
+      "detail": "(125,-210) -> (90.0,150.0)"
+    },
+    {
+      "test": "Magnus-Tetens dew point (25\u00b0C, 80% RH)",
+      "passed": true,
+      "detail": "Computed 21.3\u00b0C"
+    },
+    {
+      "test": "Berkeley Earth cigarette conversion (88 \u00b5g/m\u00b3)",
+      "passed": true,
+      "detail": "88 \u00b5g/m\u00b3 -> 4.0 cigs/day"
+    },
+    {
+      "test": "Classify Dry Toxic Haze",
+      "passed": true,
+      "detail": "Result: likely_dry_haze_pm25"
+    },
+    {
+      "test": "Classify Natural Fog",
+      "passed": true,
+      "detail": "Result: likely_natural_fog"
+    },
+    {
+      "test": "Classify Mixed Fog + PM2.5",
+      "passed": true,
+      "detail": "Result: mixed_fog_and_pm25"
+    },
+    {
+      "test": "Null telemetry guard",
+      "passed": true,
+      "detail": "Result: insufficient_data"
+    },
+    {
+      "test": "Black Ice & Chill detector",
+      "passed": true,
+      "detail": "Black Ice Trap"
+    },
+    {
+      "test": "Cloudy-Day UV Trap detector",
+      "passed": true,
+      "detail": "Hidden Cloudy UV!"
+    },
+    {
+      "test": "Long-Period Rip Current detector",
+      "passed": true,
+      "detail": "Rip Current / Swell Trap"
+    },
+    {
+      "test": "Inland Marine graceful N/A",
+      "passed": true,
+      "detail": "Inland Location"
+    }
+  ]
+}

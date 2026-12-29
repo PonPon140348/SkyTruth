@@ -1,3 +1,4 @@
+import time
 import os
 import json
 from pathlib import Path
@@ -10,8 +11,12 @@ from sensors import fetch_environment
 
 load_dotenv()
 
-PRIMARY_MODEL = "gemini-3.5-flash"
-FALLBACK_MODEL = "gemini-3.5-flash-lite"
+MODEL_CHAIN = [
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+    "gemini-3.5-flash",
+]
 
 
 class SkyTruthVerdict(BaseModel):
@@ -68,20 +73,28 @@ def get_client(api_key: str | None = None) -> genai.Client:
 
 
 def _generate_with_fallback(client: genai.Client, contents, config: types.GenerateContentConfig):
-    """Try primary model first; fall back to flash-lite if Google returns 503/high demand."""
-    try:
-        return client.models.generate_content(
-            model=PRIMARY_MODEL,
-            contents=contents,
-            config=config,
-        )
-    except Exception:
-        return client.models.generate_content(
-            model=FALLBACK_MODEL,
-            contents=contents,
-            config=config,
-        )
-
+    """Rotate across models on 429/404 and retry briefly on temporary 503 spikes."""
+    last_error = None
+    for model_name in MODEL_CHAIN:
+        for attempt in range(2):
+            try:
+                return client.models.generate_content(
+                    model=model_name,
+                    contents=contents,
+                    config=config,
+                )
+            except Exception as e:
+                last_error = e
+                err_text = str(e)
+                # Temporary overload -> short backoff retry on same model
+                if "503" in err_text or "UNAVAILABLE" in err_text:
+                    if attempt == 0:
+                        time.sleep(4)
+                        continue
+                    break
+                # Quota exhausted (429) or unavailable model (404) -> jump to next model
+                break
+    raise last_error
 
 def fetch_web_grounding(client: genai.Client, location_name: str) -> str:
     """Pull a brief real-time environmental advisory using Gemini Web Grounding."""
