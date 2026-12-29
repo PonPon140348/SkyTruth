@@ -32,6 +32,9 @@ def classify_optical_signal(
 
 def fetch_environment(lat: float, lon: float) -> dict:
     """Fetch live weather and air quality metrics from Open-Meteo."""
+    lat = round(max(-90.0, min(90.0, float(lat))), 4)
+    lon = round(((float(lon) + 180.0) % 360.0) - 180.0, 4)
+
     weather_url = "https://api.open-meteo.com/v1/forecast"
     weather_params = {
         "latitude": lat,
