@@ -5,7 +5,12 @@ import folium
 from streamlit_folium import st_folium
 from dotenv import load_dotenv
 
-from sensors import fetch_environment
+from sensors import (
+    fetch_environment,
+    normalize_coords,
+    calc_cigarette_equivalent,
+    detect_invisible_hazards,
+)
 from ai_engine import (
     analyze_sky,
     analyze_naive_vision,
@@ -18,7 +23,7 @@ from image_utils import analyze_sky_image, create_haze_comparison
 load_dotenv()
 
 st.set_page_config(
-    page_title="SkyTruth — Environmental Blind-Spot Radar",
+    page_title="SkyTruth — Invisible Hazard & AI Hallucination Radar",
     page_icon="🛰️",
     layout="wide",
 )
@@ -26,22 +31,33 @@ st.set_page_config(
 ASSETS_DIR = Path(__file__).parent / "assets"
 MAX_IMAGE_BYTES = 10 * 1024 * 1024  # 10 MB safety cap
 
+
+def _prepare_snapshot(raw: dict) -> dict:
+    """Enrich static Crisis Snapshot data with cigarette equivalent and 4-mode hazard cards."""
+    snap = dict(raw)
+    snap["cigarettes_per_day"] = calc_cigarette_equivalent(snap.get("pm2_5"))
+    snap["hazards"] = detect_invisible_hazards(snap)
+    return snap
+
+
 PRESETS = {
     "bangkok": {
-        "button": "🌫️ Bangkok Haze: Fog or PM2.5?",
+        "button": "🌫️ Bangkok Haze",
         "name": "Bangkok, Thailand",
         "lat": 13.7563,
         "lon": 100.5018,
         "image_stem": "bangkok_haze",
         "blurb": "Dry-season white veil: harmless morning mist or toxic PM2.5 smog?",
-        "snapshot": {
+        "snapshot": _prepare_snapshot({
             "latitude": 13.7563,
             "longitude": 100.5018,
             "observed_at": "Crisis Snapshot — Peak Dry-Season Haze Event",
             "temperature_c": 27.2,
+            "apparent_temperature_c": 29.8,
             "relative_humidity_pct": 68,
             "dew_point_c": 20.8,
             "dew_point_depression_c": 6.4,
+            "precipitation_mm": 0.0,
             "visibility_km": 3.2,
             "cloud_cover_pct": 25,
             "wind_speed_kmh": 4.2,
@@ -49,24 +65,31 @@ PRESETS = {
             "pm2_5": 88.4,
             "pm10": 112.0,
             "us_aqi": 168,
+            "uv_index": 6.2,
+            "wave_height_m": None,
+            "wave_period_s": None,
+            "swell_wave_height_m": None,
+            "swell_wave_period_s": None,
             "signal_hint": "likely_dry_haze_pm25",
-        },
+        }),
     },
     "hokkaido": {
-        "button": "❄️ Hokkaido Winter Anomaly",
+        "button": "🧊 Hokkaido Black Ice",
         "name": "Sapporo, Hokkaido, Japan",
         "lat": 43.0618,
         "lon": 141.3545,
         "image_stem": "hokkaido_winter",
-        "blurb": "Near-freezing mist with high wind chill & hidden black-ice conditions.",
-        "snapshot": {
+        "blurb": "Wet-looking near-freezing roads hiding black ice & severe wind chill.",
+        "snapshot": _prepare_snapshot({
             "latitude": 43.0618,
             "longitude": 141.3545,
-            "observed_at": "Crisis Snapshot — La Niña Freezing Mist & Black Ice",
-            "temperature_c": -1.8,
+            "observed_at": "Crisis Snapshot — La Niña Black Ice & Wind Chill Trap",
+            "temperature_c": 0.4,
+            "apparent_temperature_c": -7.2,
             "relative_humidity_pct": 94,
-            "dew_point_c": -2.6,
-            "dew_point_depression_c": 0.8,
+            "dew_point_c": -0.5,
+            "dew_point_depression_c": 0.9,
+            "precipitation_mm": 0.8,
             "visibility_km": 1.5,
             "cloud_cover_pct": 92,
             "wind_speed_kmh": 34.5,
@@ -74,24 +97,31 @@ PRESETS = {
             "pm2_5": 9.2,
             "pm10": 14.0,
             "us_aqi": 38,
+            "uv_index": 1.1,
+            "wave_height_m": None,
+            "wave_period_s": None,
+            "swell_wave_height_m": None,
+            "swell_wave_period_s": None,
             "signal_hint": "likely_natural_fog",
-        },
+        }),
     },
     "hiroshima": {
-        "button": "🌤️ Hiroshima Local Sky Check",
+        "button": "🌤️ Hiroshima Inversion",
         "name": "Hiroshima, Japan",
         "lat": 34.3853,
         "lon": 132.4553,
         "image_stem": "hiroshima_sky",
-        "blurb": "Morning basin thermal inversion trapping mixed fog and fine particulates.",
-        "snapshot": {
+        "blurb": "Winter basin inversion trapping mixed fog and elevated PM2.5.",
+        "snapshot": _prepare_snapshot({
             "latitude": 34.3853,
             "longitude": 132.4553,
             "observed_at": "Crisis Snapshot — Winter Basin Inversion (Mixed Fog + PM2.5)",
             "temperature_c": 5.4,
+            "apparent_temperature_c": 3.1,
             "relative_humidity_pct": 89,
             "dew_point_c": 3.7,
             "dew_point_depression_c": 1.7,
+            "precipitation_mm": 0.0,
             "visibility_km": 4.0,
             "cloud_cover_pct": 60,
             "wind_speed_kmh": 3.1,
@@ -99,17 +129,47 @@ PRESETS = {
             "pm2_5": 48.6,
             "pm10": 62.0,
             "us_aqi": 133,
+            "uv_index": 2.4,
+            "wave_height_m": 0.4,
+            "wave_period_s": 4.5,
+            "swell_wave_height_m": 0.2,
+            "swell_wave_period_s": 5.0,
             "signal_hint": "mixed_fog_and_pm25",
-        },
+        }),
+    },
+    "okinawa": {
+        "button": "🌊 Okinawa Rip Current",
+        "name": "Okinawa Coast, Japan",
+        "lat": 26.2124,
+        "lon": 127.6400,
+        "image_stem": "okinawa_beach",
+        "blurb": "Calm-looking cloudy beach hiding long-period rip-current swell & high UV.",
+        "snapshot": _prepare_snapshot({
+            "latitude": 26.2124,
+            "longitude": 127.6400,
+            "observed_at": "Crisis Snapshot — Long-Period Distant Typhoon Swell + Cloud UV",
+            "temperature_c": 26.5,
+            "apparent_temperature_c": 29.0,
+            "relative_humidity_pct": 76,
+            "dew_point_c": 21.9,
+            "dew_point_depression_c": 4.6,
+            "precipitation_mm": 0.0,
+            "visibility_km": 14.0,
+            "cloud_cover_pct": 65,
+            "wind_speed_kmh": 14.0,
+            "weather_code": 2,
+            "pm2_5": 8.5,
+            "pm10": 15.0,
+            "us_aqi": 35,
+            "uv_index": 8.6,
+            "wave_height_m": 1.9,
+            "wave_period_s": 11.2,
+            "swell_wave_height_m": 1.6,
+            "swell_wave_period_s": 12.5,
+            "signal_hint": "generally_clear",
+        }),
     },
 }
-
-
-def normalize_coords(lat: float, lon: float) -> tuple[float, float]:
-    """Clamp latitude to [-90, 90] and wrap longitude into [-180, 180]."""
-    clean_lat = round(max(-90.0, min(90.0, float(lat))), 4)
-    clean_lon = round(((float(lon) + 180.0) % 360.0) - 180.0, 4)
-    return clean_lat, clean_lon
 
 
 def get_api_key() -> str | None:
@@ -148,6 +208,12 @@ def build_markdown_report(
 ) -> str:
     actions_md = "\n".join(f"- {a}" for a in verdict.immediate_actions)
 
+    hazards = telemetry.get("hazards") or detect_invisible_hazards(telemetry)
+    hazards_md = "\n".join(
+        f"- **{h['label']} [{h['status'].upper()}]:** {h['headline']} — {h['detail']}"
+        for h in hazards.values()
+    )
+
     battle_section = ""
     if naive_guess and hallucination:
         battle_section = (
@@ -168,20 +234,24 @@ def build_markdown_report(
             f"**Tint:** {optical_metrics['color_cast']}\n"
         )
 
+    cigs = telemetry.get("cigarettes_per_day")
+    cigs_text = f" (~{cigs} cigarettes/day)" if cigs is not None else ""
+
     return (
-        f"# SkyTruth Blind-Spot Briefing — {location_name}\n\n"
+        f"# SkyTruth Invisible Hazard Briefing — {location_name}\n\n"
         f"**Data Mode:** {data_source_label}  \n"
         f"**Verdict:** {verdict.headline}  \n"
         f"**Category:** {verdict.verdict_category} | **Risk Level:** {verdict.risk_level}  \n"
         f"**Coordinates:** {telemetry['latitude']}, {telemetry['longitude']} | "
         f"**Observed:** {telemetry.get('observed_at')}\n"
         f"{battle_section}\n"
-        f"## Atmospheric Telemetry\n"
-        f"- **Temperature:** {telemetry.get('temperature_c')} °C\n"
-        f"- **Dew Point:** {telemetry.get('dew_point_c')} °C\n"
-        f"- **Dew-Point Depression (T - Td):** {telemetry.get('dew_point_depression_c')} °C\n"
-        f"- **Relative Humidity:** {telemetry.get('relative_humidity_pct')} %\n"
-        f"- **PM2.5:** {telemetry.get('pm2_5')} µg/m³ | **US AQI:** {telemetry.get('us_aqi')}\n"
+        f"## 4-Mode Invisible Hazard Radar\n{hazards_md}\n\n"
+        f"## Multi-Sensor Telemetry\n"
+        f"- **Temperature:** {telemetry.get('temperature_c')} °C (Feels like {telemetry.get('apparent_temperature_c')} °C)\n"
+        f"- **Dew Point:** {telemetry.get('dew_point_c')} °C | **T − Td:** {telemetry.get('dew_point_depression_c')} °C\n"
+        f"- **Relative Humidity:** {telemetry.get('relative_humidity_pct')} % | **UV Index:** {telemetry.get('uv_index')}\n"
+        f"- **PM2.5:** {telemetry.get('pm2_5')} µg/m³{cigs_text} | **US AQI:** {telemetry.get('us_aqi')}\n"
+        f"- **Marine Swell:** Wave {telemetry.get('wave_height_m')}m, Swell {telemetry.get('swell_wave_height_m')}m @ {telemetry.get('swell_wave_period_s')}s\n"
         f"{optical_section}\n"
         f"## Optical Illusion Breakdown\n"
         f"- **What Your Eyes See:** {verdict.what_eyes_see}\n"
@@ -207,7 +277,7 @@ def run_scan(
         st.error("GEMINI_API_KEY is missing. Add it to your local .env or Streamlit App Secrets.")
         return
 
-    with st.spinner(f"Running SkyTruth physics scan for {location_name}..."):
+    with st.spinner(f"Running 4-Mode SkyTruth physics scan for {location_name}..."):
         if snapshot_telemetry is not None:
             telemetry = snapshot_telemetry
             data_source_label = "🧪 Crisis Case-Study Snapshot"
@@ -215,7 +285,7 @@ def run_scan(
         else:
             try:
                 telemetry = fetch_environment(lat, lon)
-                data_source_label = "📡 Live Open-Meteo Telemetry"
+                data_source_label = "📡 Live Open-Meteo Telemetry (Weather + Air/UV + Marine)"
                 effective_grounding = use_web_grounding
             except Exception as e:
                 st.error(f"Could not fetch Open-Meteo live telemetry: {e}")
@@ -292,20 +362,20 @@ if "result" not in st.session_state:
 
 
 # --- Header ---
-st.title("🛰️ SkyTruth — AI Hallucination & Environmental Blind-Spot Radar")
+st.title("🛰️ SkyTruth — 4-Mode Invisible Hazard & AI Hallucination Radar")
 st.caption(
-    "Vision-only AI gets fooled by white haze. SkyTruth pits blind vision against real atmospheric physics "
-    "(Dew-Point Depression T − Td + PM2.5 telemetry) to catch dangerous optical illusions."
+    "Eyes and vision-only AI get fooled by toxic haze, black ice, cloudy UV, and calm-looking rip currents. "
+    "SkyTruth cross-checks photos against live Weather, Air/UV, and Marine physics."
 )
 
-# --- Demo Controls + 3 One-Click Judge Presets ---
+# --- Demo Controls + 4 One-Click Judge Presets ---
 mode_col, battle_col = st.columns([1.4, 1])
 with mode_col:
     data_mode = st.radio(
         "Sensor Data Mode for Presets",
         options=["📡 Live Open-Meteo Now", "🧪 Crisis Case-Study Snapshot (Guaranteed Demo)"],
         horizontal=True,
-        help="Switch to Crisis Snapshot to test severe haze/inversion physics even if today's weather is clear.",
+        help="Switch to Crisis Snapshot to trigger severe haze, black-ice, or rip-current physics even if today's weather is clear.",
     )
 with battle_col:
     st.markdown("&nbsp;", unsafe_allow_html=True)
@@ -317,8 +387,8 @@ with battle_col:
 
 use_snapshot_mode = data_mode.startswith("🧪")
 
-st.markdown("#### ⚡ Quick Judge Demos (One-Click Scan)")
-p_cols = st.columns(3)
+st.markdown("#### ⚡ Quick Judge Demos (4 Invisible Traps — One-Click Scan)")
+p_cols = st.columns(4)
 for col, (key, preset) in zip(p_cols, PRESETS.items()):
     with col:
         if st.button(preset["button"], use_container_width=True, help=preset["blurb"]):
@@ -397,9 +467,9 @@ with left_col:
         )
 
 with right_col:
-    st.subheader("2. Upload a Sky Photo (For Vision Battle)")
+    st.subheader("2. Upload a Sky / Road / Beach Photo (Optional)")
     uploaded = st.file_uploader(
-        "Snap or drop a hazy/cloudy sky photo to test whether Vision-Only AI gets fooled",
+        "Drop a photo to pit Vision-Only AI against real physical sensors",
         type=["jpg", "jpeg", "png", "webp"],
     )
 
@@ -408,21 +478,21 @@ with right_col:
 
     if uploaded is not None:
         if uploaded.size > MAX_IMAGE_BYTES:
-            st.error("File is too large (max 10 MB). Please upload a smaller sky photo.")
+            st.error("File is too large (max 10 MB). Please upload a smaller photo.")
         else:
             active_image_bytes = uploaded.getvalue()
             active_image_mime = uploaded.type or "image/jpeg"
-            st.image(active_image_bytes, caption="Uploaded Sky Photo", use_container_width=True)
+            st.image(active_image_bytes, caption="Uploaded Outdoor Photo", use_container_width=True)
     elif st.session_state.preset_image is not None:
         active_image_bytes = st.session_state.preset_image
         active_image_mime = st.session_state.preset_mime
-        st.image(active_image_bytes, caption="Loaded Preset Sky Photo", use_container_width=True)
+        st.image(active_image_bytes, caption="Loaded Preset Photo", use_container_width=True)
     else:
-        st.info("Attach a sky photo (or click a Preset above) to unlock the Naive Vision AI vs. SkyTruth Hallucination Battle.")
+        st.info("Attach a photo (or click a Preset above) to unlock the Naive Vision AI vs. SkyTruth Hallucination Battle.")
 
     use_grounding = st.checkbox("Enable Live Web Grounding (Regional Advisories)", value=True)
 
-    if st.button("🔍 Run SkyTruth Scan", type="primary", use_container_width=True):
+    if st.button("🔍 Run 4-Mode SkyTruth Scan", type="primary", use_container_width=True):
         clean_name = loc_input.strip() or f"Location ({lat_input:.4f}, {lon_input:.4f})"
         st.session_state.lat = lat_input
         st.session_state.lon = lon_input
@@ -452,6 +522,7 @@ if st.session_state.result:
     hallucination: dict | None = res["hallucination"]
     opt = res["optical_metrics"]
     comp_png = res["comparison_png"]
+    hazards = t.get("hazards") or detect_invisible_hazards(t)
 
     st.divider()
     st.subheader(f"📡 Blind-Spot Verdict: {res['location_name']}")
@@ -499,24 +570,69 @@ if st.session_state.result:
         else:
             st.success(banner_text)
 
-    # Live Sensor Metrics Strip
-    m_cols = st.columns(5)
-    m_cols[0].metric("Temperature", f"{t.get('temperature_c', '—')} °C")
-    m_cols[1].metric("Dew Point", f"{t.get('dew_point_c', '—')} °C")
-    m_cols[2].metric(
-        "Dew-Point Dep. (T−Td)",
+    # --- Cigarette Equivalent Impact Callout ---
+    cigs = t.get("cigarettes_per_day")
+    if cigs is not None and cigs >= 1.5:
+        st.warning(
+            f"🚬 **Air Impact Translation (Berkeley Earth Benchmark):** Breathing this air for 24 hours "
+            f"(PM2.5 = **{t.get('pm2_5')} µg/m³**) is roughly equivalent to smoking **{cigs} cigarettes/day**."
+        )
+
+    # --- 4-Mode Invisible Hazard Radar ---
+    st.markdown("#### 🛡️ 4-Mode Invisible Hazard Radar")
+    status_badge = {
+        "danger": "🔴 DANGER",
+        "caution": "🟡 CAUTION",
+        "clear": "🟢 CLEAR",
+        "na": "⚪ N/A",
+    }
+    h_cols = st.columns(4)
+    for col, h in zip(h_cols, hazards.values()):
+        with col:
+            with st.container(border=True):
+                st.markdown(f"**{h['label']}**")
+                st.markdown(f"`{status_badge.get(h['status'], '⚪ N/A')}` — **{h['headline']}**")
+                st.caption(h["detail"])
+
+    # --- Live Sensor Metrics Strip ---
+    m_cols = st.columns(6)
+    m_cols[0].metric(
+        "Temp / Feels",
+        f"{t.get('temperature_c', '—')} °C",
+        delta=f"Feels {t.get('apparent_temperature_c', '—')}°C",
+        delta_color="off",
+    )
+    m_cols[1].metric(
+        "Dew-Point (T−Td)",
         f"{t.get('dew_point_depression_c', '—')} °C",
         help="<= 2.5°C favors natural fog; > 3.0°C with high PM2.5 signals dry haze.",
     )
-    m_cols[3].metric("Humidity", f"{t.get('relative_humidity_pct', '—')}%")
-    m_cols[4].metric(
-        "PM2.5 / US AQI",
+    m_cols[2].metric(
+        "PM2.5 / AQI",
         f"{t.get('pm2_5', '—')} µg/m³",
         delta=f"AQI {t.get('us_aqi', '—')}",
         delta_color="off",
     )
+    m_cols[3].metric(
+        "🚬 Cig. Equiv.",
+        f"{cigs if cigs is not None else '—'} /day",
+        help="Berkeley Earth rule of thumb: 22 µg/m³ PM2.5 ≈ 1 cigarette/day.",
+    )
+    m_cols[4].metric(
+        "UV / Clouds",
+        f"UV {t.get('uv_index', '—')}",
+        delta=f"{t.get('cloud_cover_pct', '—')}% cloud",
+        delta_color="off",
+    )
+    wave_val = f"{t['wave_height_m']} m" if t.get("wave_height_m") is not None else "Inland"
+    swell_delta = (
+        f"Swell {t.get('swell_wave_period_s')}s"
+        if t.get("swell_wave_period_s") is not None
+        else "No ocean grid"
+    )
+    m_cols[5].metric("🌊 Coastal Wave", wave_val, delta=swell_delta, delta_color="off")
 
-    # Optical Illusion Verdict Card
+    # --- Optical Illusion Breakdown ---
     eye_col, sensor_col = st.columns(2, gap="medium")
     with eye_col:
         with st.container(border=True):
@@ -528,19 +644,19 @@ if st.session_state.result:
             st.write(v.blind_spot_explanation)
             st.markdown(f"**🌐 Regional Advisory:** {v.local_advisory}")
 
-    # Immediate Actions
+    # --- Immediate Actions ---
     st.markdown("#### ✅ Immediate Actions")
     act_cols = st.columns(len(v.immediate_actions) or 1)
     for col, action in zip(act_cols, v.immediate_actions):
         with col:
             st.info(action)
 
-    # Pillow Optical Comparison Graphic
+    # --- Pillow Optical Comparison Graphic ---
     if comp_png and opt:
         st.markdown("#### 🖼️ Optical Contrast Scan (Pillow)")
         st.image(comp_png, use_container_width=True)
 
-    # Export Report Button
+    # --- Export Report Button ---
     report_md = build_markdown_report(
         res["location_name"], res["data_source_label"], t, v, opt, naive, hallucination
     )
@@ -555,26 +671,28 @@ if st.session_state.result:
 # --- Under the Hood & AI Disclosure ---
 st.divider()
 with st.expander("⚙️ Under the Hood & AI Disclosure (Architecture for Judges)"):
-    st.markdown("**4-Stage Physics-Grounded Pipeline vs. Blind Vision AI:**")
+    st.markdown("**4-Stage Multi-Sensor Pipeline vs. Blind Vision AI:**")
     st.code(
-        "[1. Interactive Map Pin + Sky Photo]\n"
-        "       ├──► [Blind Track] Naive Vision-Only Gemini (No Sensors) ──► Often guesses 'Morning Fog'\n"
+        "[1. Interactive Map Pin + Sky / Road / Beach Photo]\n"
+        "       ├──► [Blind Track] Naive Vision-Only Gemini (No Sensors) ──► Guesses from pixels alone\n"
         "       ▼\n"
-        "[2. Open-Meteo Live Weather & Air Quality APIs] ──► Temp, Dew Point (T − Td), RH, PM2.5, AQI\n"
+        "[2. 3 Live Open-Meteo APIs] ──► Weather (T, Td, Wind) + Air Quality (PM2.5, UV) + Marine (Swell)\n"
         "       ▼\n"
-        "[3. Pillow Optical Scan + Gemini Vision & Web Grounding] ──► Pixel Haze Index + Advisories\n"
+        "[3. 4-Mode Hazard Physics + Pillow Optical Scan + Gemini Web Grounding]\n"
         "       ▼\n"
-        "[4. Strict Pydantic Schema + Hallucination Detector] ──► Side-by-Side Battle Card & .md Export",
+        "[4. Strict Pydantic Schema + Hallucination Detector] ──► Battle Card, Radar & .md Export",
         language="text",
     )
     st.markdown(
         "**Why Not Vision-Only AI?**  \n"
-        "White haze in a photograph looks identical whether it is harmless natural morning fog or "
-        "hazardous PM2.5 pollution. SkyTruth proves this live by running a blind Vision-Only check "
-        "against real atmospheric physics (**Dew-Point Depression T − Td**) and aerosol telemetry.\n\n"
+        "Human eyes and vision-only AI are easily tricked by four invisible traps: dry PM2.5 haze that "
+        "mimics natural fog, wet-looking roads hiding black ice, high UV piercing cloud cover, and "
+        "calm-looking beaches hiding long-period rip currents. SkyTruth proves this live by running a "
+        "blind Vision-Only check side-by-side against multi-sensor physics.\n\n"
         "**How I Built This & AI Disclosure:**  \n"
         "Built solo for **12 days of AI** using Python 3.12, Streamlit, Folium, Pillow, Pydantic, "
-        "Open-Meteo APIs, and the Google GenAI SDK (`gemini-3.5-flash` with `gemini-3.5-flash-lite` fallback). "
-        "AI coding assistance was used during development for scaffolding, debugging, and code review; "
-        "all architecture decisions, API integrations, testing, and live deployment were verified directly by the developer."
+        "Open-Meteo Weather/Air/Marine APIs, and the Google GenAI SDK (`gemini-3.5-flash` with "
+        "`gemini-3.5-flash-lite` fallback). AI coding assistance was used during development for "
+        "scaffolding, debugging, and code review; all architecture decisions, API integrations, "
+        "testing, and live deployment were verified directly by the developer."
     )

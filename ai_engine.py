@@ -16,37 +16,41 @@ FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 class SkyTruthVerdict(BaseModel):
     headline: str = Field(
-        description="Short, punchy verdict headline (max 10 words), e.g., 'Toxic PM2.5 Haze — Not Natural Fog'."
+        description="Short, punchy verdict headline (max 10 words), e.g., 'Toxic PM2.5 Haze — Not Natural Fog' or 'Hidden Rip Current Swell on Calm Beach'."
     )
     verdict_category: str = Field(
-        description="One of: Natural Fog, Toxic PM2.5 Haze, Mixed Fog + PM2.5, Clear / Low Risk, Weather Anomaly"
+        description=(
+            "One of: Natural Fog, Toxic PM2.5 Haze, Mixed Fog + PM2.5, "
+            "Black Ice / Wind Chill Trap, Cloudy-Day UV / Heat Trap, "
+            "Coastal Rip Current / Swell, Clear / Low Risk"
+        )
     )
     risk_level: str = Field(
         description="One of: Low, Moderate, High, Hazardous"
     )
     what_eyes_see: str = Field(
-        description="1-2 sentences describing what the sky photo shows (or typical visual appearance if no photo was provided)."
+        description="1-2 sentences describing what the photo looks like visually (or typical appearance if no photo was provided)."
     )
     what_sensors_detect: str = Field(
-        description="1-2 sentences translating Dew-Point Depression (T - Td), humidity, and PM2.5/AQI into plain English."
+        description="1-2 sentences translating the key telemetry (Dew-Point Depression, PM2.5/cigarettes/day, UV, temp/wind, or marine swell) into plain English."
     )
     blind_spot_explanation: str = Field(
-        description="2 sentences explaining the hidden risk or optical illusion that the naked eye or a vision-only AI would miss."
+        description="2 sentences explaining the invisible environmental trap or optical illusion that the naked eye and vision-only AI miss."
     )
     local_advisory: str = Field(
-        description="1 sentence summarizing any relevant regional weather/air-quality news found via web grounding, or 'No active regional anomaly reported.'"
+        description="1 sentence summarizing any relevant regional weather/air/marine advisory from web grounding, or 'No active regional anomaly reported.'"
     )
     immediate_actions: list[str] = Field(
-        description="Exactly 3 short, concrete actions the user should take right now (e.g., wear an N95 mask, close windows, safe for outdoor run)."
+        description="Exactly 3 short, concrete actions the user should take right now."
     )
 
 
 class NaiveVisionGuess(BaseModel):
     guess_headline: str = Field(
-        description="Short 3-8 word guess of the sky condition based ONLY on the photo."
+        description="Short 3-8 word guess of the outdoor condition based ONLY on the photo."
     )
     perceived_condition: str = Field(
-        description="One of: Natural Fog, Clear / Pleasant, Light Clouds / Overcast, Possible Pollution / Haze, Storm / Heavy Weather"
+        description="One of: Natural Fog, Clear / Pleasant, Light Clouds / Overcast, Calm Beach / Safe Outdoors, Possible Pollution / Haze, Storm / Heavy Weather"
     )
     perceived_risk: str = Field(
         description="One of: Low, Moderate, High, Hazardous"
@@ -80,13 +84,13 @@ def _generate_with_fallback(client: genai.Client, contents, config: types.Genera
 
 
 def fetch_web_grounding(client: genai.Client, location_name: str) -> str:
-    """Pull a brief real-time weather/air-quality advisory using Gemini Web Grounding."""
+    """Pull a brief real-time environmental advisory using Gemini Web Grounding."""
     try:
         res = _generate_with_fallback(
             client,
             contents=(
-                f"In 2 concise sentences, list any current air quality, PM2.5, haze, storm, "
-                f"or unusual seasonal weather advisories for {location_name} right now. "
+                f"In 2 concise sentences, list any current air quality, PM2.5, haze, black ice, "
+                f"extreme UV/heat, or coastal wave/rip-current advisories for {location_name} right now. "
                 f"If conditions are normal, say 'Conditions are normal with no active alerts.'"
             ),
             config=types.GenerateContentConfig(
@@ -109,13 +113,13 @@ def analyze_naive_vision(
 
     system_instruction = (
         "You are a standard consumer Vision-Only AI with NO access to weather APIs, air-quality sensors, "
-        "or GPS location. Look ONLY at the pixels in the photo and give your best intuitive guess about "
-        "the weather/sky condition and whether it looks safe to go outside."
+        "marine buoys, or GPS location. Look ONLY at the pixels in the photo and give your best intuitive "
+        "guess about the outdoor condition and whether it looks safe to go outside or swim."
     )
 
     prompt = (
-        "Look at this sky/outdoor photo. Based strictly on visual appearance alone, "
-        "what weather condition does this look like, and how risky does it seem to go outside? "
+        "Look at this outdoor photo. Based strictly on visual appearance alone, "
+        "what condition does this look like, and how risky does it seem? "
         "Return the structured NaiveVisionGuess JSON."
     )
 
@@ -145,31 +149,35 @@ def check_ai_hallucination(naive: NaiveVisionGuess, truth: SkyTruthVerdict) -> d
     naive_cat = naive.perceived_condition.lower()
     truth_cat = truth.verdict_category.lower()
 
-    # Case 1: Vision says harmless fog/clear/low risk, but sensors prove high/hazardous PM2.5 or anomaly
+    # Case 1: Vision underestimates a High or Hazardous real-world trap
     if truth_rank >= 2 and naive_rank < truth_rank:
         return {
             "caught": True,
             "severity": "DANGEROUS FALSE SAFE",
             "summary": (
                 f"Vision-Only AI guessed '{naive.perceived_condition}' ({naive.perceived_risk} risk), "
-                f"missing '{truth.verdict_category}' ({truth.risk_level} risk) confirmed by atmospheric sensors."
+                f"completely missing '{truth.verdict_category}' ({truth.risk_level} risk) proven by sensors."
             ),
         }
 
-    # Case 2: Vision mislabels toxic PM2.5/mixed smog as natural fog or clear sky
-    if ("pm2.5" in truth_cat or "mixed" in truth_cat) and (
-        "fog" in naive_cat or "clear" in naive_cat or "cloud" in naive_cat
-    ):
+    # Case 2: Vision mislabels an invisible trap (PM2.5, Black Ice, UV, Rip Current) as harmless
+    is_invisible_trap = any(
+        k in truth_cat for k in ("pm2.5", "mixed", "black ice", "uv", "rip current", "swell")
+    )
+    naive_looks_safe = any(
+        k in naive_cat for k in ("fog", "clear", "cloud", "calm", "pleasant")
+    )
+    if is_invisible_trap and naive_looks_safe and truth_rank >= 1:
         return {
             "caught": True,
             "severity": "OPTICAL ILLUSION MISCLASSIFICATION",
             "summary": (
-                f"Vision-Only AI mistook particulate haze for '{naive.perceived_condition}', "
-                f"while Dew-Point Depression and PM2.5 sensors proved '{truth.verdict_category}'."
+                f"Vision-Only AI was fooled into calling this '{naive.perceived_condition}', "
+                f"while multi-sensor physics confirmed '{truth.verdict_category}' ({truth.risk_level} risk)."
             ),
         }
 
-    # Case 3: Vision panics and cries pollution/high risk when sensors prove harmless natural fog/clear
+    # Case 3: Vision cries danger when sensors confirm harmless conditions
     if naive_rank >= 2 and truth_rank == 0:
         return {
             "caught": True,
@@ -180,7 +188,6 @@ def check_ai_hallucination(naive: NaiveVisionGuess, truth: SkyTruthVerdict) -> d
             ),
         }
 
-    # Case 4: Both roughly agree, though only SkyTruth has physics proof
     return {
         "caught": False,
         "severity": "VERIFIED BY SENSORS",
@@ -199,31 +206,36 @@ def analyze_sky(
     use_web_grounding: bool = True,
     api_key: str | None = None,
 ) -> SkyTruthVerdict:
-    """Fuse Open-Meteo sensor data, optional sky photo, and web grounding into a SkyTruthVerdict."""
+    """Fuse Open-Meteo Weather, Air/UV, Marine telemetry, optional photo, and web grounding."""
     client = get_client(api_key)
 
     web_context = (
         fetch_web_grounding(client, location_name)
         if use_web_grounding
-        else "Web grounding skipped (Snapshot / Offline physics mode)."
+        else "Web grounding skipped (Crisis Snapshot physics mode)."
     )
 
     system_instruction = (
-        "You are SkyTruth, an environmental Blind-Spot Radar that exposes optical illusions "
-        "in the sky by cross-checking visual appearance against real atmospheric physics.\n"
-        "Physics rule of thumb:\n"
-        "- Dew-Point Depression (T - Td) <= 2.5°C with high RH (>=85%) and low PM2.5 -> Natural Fog.\n"
-        "- Dew-Point Depression > 3.0°C with elevated PM2.5 (>=35-55 ug/m3) -> Dry Haze / Toxic PM2.5.\n"
-        "- Small Dew-Point Depression AND high PM2.5 -> Mixed Fog + PM2.5 (trapped pollution).\n"
-        "- High wind + near-freezing temp + high RH -> Weather Anomaly (wind chill / black ice risk).\n"
-        "Never guess sensor numbers—rely strictly on the telemetry provided. Be concise, direct, and actionable."
+        "You are SkyTruth, a 4-Mode Invisible Hazard & Optical Illusion Radar that cross-checks "
+        "visual appearance against real physical telemetry.\n"
+        "Physics rules across 4 invisible traps:\n"
+        "1. Haze vs. Fog: Dew-Point Depression (T - Td) <= 2.5°C + RH >= 85% + low PM2.5 -> Natural Fog. "
+        "T - Td > 3.0°C + PM2.5 >= 35-55 ug/m3 -> Dry Toxic Haze. Small T - Td + high PM2.5 -> Mixed Fog + PM2.5. "
+        "(Note: 22 ug/m3 PM2.5 ≈ 1 cigarette/day).\n"
+        "2. Black Ice / Wind Chill: Temp <= 2°C with high RH (>=80%), precip, or small T - Td -> invisible Black Ice Trap; "
+        "apparent temp <= -5°C -> Severe Wind Chill.\n"
+        "3. Cloudy-Day UV / Heat: Cloud cover >= 50% with UV >= 5-8 or feels-like >= 33°C -> deceptive UV/heat illusion.\n"
+        "4. Coastal Rip Current / Swell: Wave height >= 1.8m OR long-period swell (swell >= 1.0m and period >= 10s) -> "
+        "hidden rip current / sneaker-wave trap even on sunny beaches.\n"
+        "Focus your verdict on the highest-risk active hazard in the telemetry. Never invent sensor numbers."
     )
 
     prompt = (
         f"Location: {location_name}\n"
-        f"Atmospheric Telemetry:\n{json.dumps(sensor_data, indent=2)}\n\n"
+        f"Multi-Sensor Telemetry (Weather + Air/UV + Marine + Pre-Computed Hazard Flags):\n"
+        f"{json.dumps(sensor_data, indent=2)}\n\n"
         f"Web Grounding Context:\n{web_context}\n\n"
-        f"Photo Attached: {'Yes — inspect the sky color, haze density, and visibility carefully.' if image_bytes else 'No photo uploaded — infer typical visual appearance from the sensors.'}\n\n"
+        f"Photo Attached: {'Yes — inspect the visual cues carefully and compare against the sensor truth.' if image_bytes else 'No photo uploaded — infer typical visual appearance from telemetry.'}\n\n"
         "Produce the structured SkyTruthVerdict JSON."
     )
 
@@ -248,39 +260,7 @@ def analyze_sky(
 
 
 if __name__ == "__main__":
-    print("=== Testing Naive Vision vs. SkyTruth Battle (Bangkok Crisis Snapshot) ===")
-    assets_dir = Path(__file__).parent / "assets"
-    sample_path = next(
-        (assets_dir / f"bangkok_haze{ext}" for ext in (".jpg", ".jpeg", ".png", ".webp")
-         if (assets_dir / f"bangkok_haze{ext}").exists()),
-        None,
-    )
-    if sample_path:
-        img_bytes = sample_path.read_bytes()
-        mime = "image/png" if sample_path.suffix.lower() == ".png" else "image/jpeg"
-        snapshot = {
-            "latitude": 13.7563,
-            "longitude": 100.5018,
-            "observed_at": "Crisis Snapshot (Dry-Season PM2.5 Peak)",
-            "temperature_c": 27.2,
-            "relative_humidity_pct": 68,
-            "dew_point_c": 20.8,
-            "dew_point_depression_c": 6.4,
-            "visibility_km": 3.2,
-            "cloud_cover_pct": 25,
-            "wind_speed_kmh": 4.2,
-            "pm2_5": 88.4,
-            "pm10": 112.0,
-            "us_aqi": 168,
-            "signal_hint": "likely_dry_haze_pm25",
-        }
-        naive = analyze_naive_vision(img_bytes, mime)
-        truth = analyze_sky("Bangkok, Thailand", snapshot, img_bytes, mime, use_web_grounding=False)
-        battle = check_ai_hallucination(naive, truth)
-        print("\n[Naive Vision-Only AI]:", naive.model_dump_json(indent=2))
-        print("\n[SkyTruth Physics AI]:", truth.model_dump_json(indent=2))
-        print("\n[Hallucination Check]:", json.dumps(battle, indent=2))
-    else:
-        print("No assets/bangkok_haze.* found — running live sensor check instead.")
-        telemetry = fetch_environment(13.7563, 100.5018)
-        print(analyze_sky("Bangkok, Thailand", telemetry).model_dump_json(indent=2))
+    print("=== Quick 4-Mode AI Engine Check (Okinawa Coast Live) ===")
+    telemetry = fetch_environment(26.2124, 127.6400)
+    verdict = analyze_sky("Okinawa Coast, Japan", telemetry, use_web_grounding=False)
+    print(verdict.model_dump_json(indent=2))
